@@ -1,0 +1,524 @@
+-- SQL Code Final
+-- Team Bakers Dozen
+
+-- Dropping the view with the same name in case it exists
+DROP VIEW IF EXISTS all_2509.team13_mastertableview;
+
+-- Creating the view, which we use for most of our data analysis. We join the order_item, order, product.
+-- address, and customer tables from the offuture schema
+CREATE VIEW all_2509.team13_mastertableview AS
+SELECT
+	-- COUNT(*)
+	-- The above line was used for validating the correct number of entries
+  o.order_id,
+  o.order_date,
+  o.ship_date,
+  o.ship_mode,
+  o.customer_id,
+  o.address_id,
+  o.market,
+  o.region,
+  o.order_priority,
+   p.product_id,
+  p.product_name,
+  p.category,
+  p.sub_category,
+   a.city,
+  a.state,
+  a.country,
+  a.postal_code,
+  a.address_line_1,
+  a.address_line_2,
+   oi.sales,
+  oi.quantity,
+  oi.discount,
+  oi.profit,
+  oi.shipping_cost,
+   c.customer_name,
+  c.segment
+ 
+FROM offuture.order_item oi
+
+-- The three below “joins” combine all the data into an easy to use “master table”
+
+LEFT JOIN offuture.order o ON oi.order_id = o.order_id
+LEFT JOIN offuture.product p ON oi.product_id = p.product_id
+LEFT JOIN offuture.address a ON o.address_id = a.address_id
+
+-- The below “join” combines the final customer table, using a union all statement, to ensure
+-- customers are accurately joined, whether they had a short form id or a long form id in the table
+
+LEFT JOIN (
+  SELECT customer_id_short as customer_id, customer_name, segment
+  FROM offuture.customer
+  WHERE customer_id_short IS NOT NULL
+   UNION ALL
+   SELECT customer_id_long as customer_id, customer_name, segment
+  FROM offuture.customer
+  WHERE customer_id_long IS NOT NULL
+) c ON o.customer_id = c.customer_id;
+
+-- Granting permissions to other team 13 members
+GRANT SELECT ON all_2509.team13_mastertableview TO da14_jode;
+GRANT SELECT ON all_2509.team13_mastertableview TO de14_rope;
+GRANT SELECT ON all_2509.team13_mastertableview TO de14_seyu;
+
+-- Dropping the view with the same name in case it exists
+DROP VIEW IF EXISTS all_2509.team13_smartphones;
+
+-- Creating the view for smartphones. This was used for slide 8, where we break down smartphone
+-- performance by brand
+CREATE VIEW all_2509.team13_smartphones AS
+SELECT
+  product_name
+  , split_part(product_name,' ',1) AS brand
+  , sum(quantity) AS quantity
+  , sum(sales) AS sum_of_sales
+  , sum(profit) AS sum_of_profit
+  , sum(profit)/sum(sales) AS profit_margin
+FROM
+  all_2509.team13_mastertableview
+GROUP BY
+  split_part(product_name,' ',1)
+  , product_name
+HAVING
+  product_name ILIKE '%smart%phone%'
+ORDER BY
+  brand;
+
+-- Dropping the view with the same name in case it exists
+DROP VIEW IF EXISTS all_2509.team13_discounts;
+
+-- View for calculating discount by product
+CREATE VIEW all_2509.team13_discounts AS
+SELECT
+   o.order_id,
+   o.order_date,
+   o.customer_id,
+   p.product_id,
+   p.product_name,
+   p.category,
+   p.sub_category,
+   a.country,
+   oi.sales,
+   oi.quantity,
+   oi.discount,
+   oi.profit,
+   oi.shipping_cost,
+   c.customer_name,
+   c.segment,
+   (oi.sales / (1 - oi.discount)) AS cost_before_discount,
+   (oi.sales / (1 - oi.discount)) - oi.sales AS discount_pounds
+
+FROM offuture.order_item oi
+LEFT JOIN offuture.order o
+   ON oi.order_id = o.order_id
+LEFT JOIN offuture.product p
+   ON oi.product_id = p.product_id
+LEFT JOIN offuture.address a
+   ON o.address_id = a.address_id
+LEFT JOIN (
+   SELECT customer_id_short AS customer_id, customer_name, segment
+   FROM offuture.customer
+   WHERE customer_id_short IS NOT NULL
+   UNION ALL
+   SELECT customer_id_long AS customer_id, customer_name, segment
+   FROM offuture.customer
+   WHERE customer_id_long IS NOT NULL
+) c
+   ON o.customer_id = c.customer_id;
+-- Dropping the view with the same name in case it exists
+DROP VIEW IF EXISTS all_2509.team13_order_sorted;
+
+-- View of orders sorted
+CREATE VIEW all_2509.team13_order_sorted AS
+SELECT
+   o.order_id,
+   o.order_date,
+   region,
+   SUM(oi.sales) AS total_sales,
+   SUM(oi.quantity) AS total_quantity,
+   SUM(oi.profit) AS total_profit,
+   SUM(oi.shipping_cost) AS total_shipping_cost,
+   SUM(oi.sales / (1 - oi.discount)) AS total_cost_before_discount,
+   SUM((oi.sales / (1 - oi.discount)) - oi.sales) AS total_discount_pounds,
+   ROUND(
+       (SUM(oi.sales / (1 - oi.discount)) - SUM(oi.sales)) / SUM(oi.sales / (1 - oi.discount)) * 100, 2
+   ) AS discount_percentage
+FROM offuture.order_item oi
+LEFT JOIN offuture.order o
+   ON oi.order_id = o.order_id
+GROUP BY o.order_id, o.order_date;
+
+-- Checking whether orders with the same order_id have the same order_date and ship_date (they always have both the same order_date and ship_date)
+SELECT
+   order_id,
+   COUNT(DISTINCT order_date) as unique_order_dates,
+   COUNT(DISTINCT ship_date) as unique_ship_dates,
+   COUNT(*) as product_lines_in_order
+FROM all_2509.team13_mastertableview
+GROUP BY order_id
+HAVING COUNT(DISTINCT order_date) > 1
+   OR COUNT(DISTINCT ship_date) > 1;
+
+-- Checking whether orders with the same order_id have multiple customers allocated (they do not)
+SELECT
+   order_id,
+   COUNT(DISTINCT customer_name) as unique_customer_ids,
+   COUNT(*) as product_lines_in_order,
+   STRING_AGG(DISTINCT customer_name, ', ') as customer_ids_used
+FROM all_2509.team13_mastertableview
+GROUP BY order_id
+HAVING COUNT(DISTINCT customer_name) > 1;
+
+-- Checking whether return orders exist in this dataset (return orders are orders with a negative sales number)
+SELECT COUNT(DISTINCT order_id) as total_returned_orders
+FROM all_2509.team13_mastertableview
+WHERE sales < 0;
+-- No returns in our orders
+
+-- Aggregate sale
+SELECT
+   SUM(sales) AS total_sales,
+   SUM(profit) AS total_profit,
+   SUM(cost_before_discount) AS total_cost_before_discount,
+   SUM(discount_pounds) AS total_discount_pounds
+FROM all_2509.team13_discounts;
+
+--Unique markets
+SELECT distinct(market)
+FROM all_2509.main_table_rp
+
+--Unique regions
+SELECT distinct(region)
+FROM all_2509.main_table_rp
+
+-- Countries where unique markets or regions is greater than 1
+SELECT 
+   country,
+   COUNT(DISTINCT market) AS unique_markets,
+   COUNT(DISTINCT region) AS unique_regions
+FROM all_2509.team13_mastertableview
+GROUP BY country
+HAVING COUNT(DISTINCT market) > 1
+   OR COUNT(DISTINCT region) > 1
+ORDER BY country;
+
+-- Countries where unique markets or regions is greater than 1 and their corresponding market/region
+SELECT
+   country,
+   STRING_AGG(DISTINCT market, ', ') AS unique_markets,
+   STRING_AGG(DISTINCT region, ', ') AS unique_regions
+FROM all_2509.team13_mastertableview
+GROUP BY country
+HAVING COUNT(DISTINCT market) > 1
+   OR COUNT(DISTINCT region) > 1
+ORDER BY country;
+
+-- Countries by region
+SELECT
+   region,
+   STRING_AGG(DISTINCT country, ', ') AS countries
+FROM all_2509.team13_mastertableview
+GROUP BY region
+ORDER BY region;
+--Some countries are in the wrong markets, central should be central America and not include European countries. Central asian countries are in EMEA countries listed fall under south Asia. Emea is not generally a region
+-- Mexico does not belong to the North. South includes some southern EU and south America countries
+-
+- List of countries by market
+SELECT
+   market,
+   STRING_AGG(DISTINCT country, ', ') AS countries
+FROM all_2509.team13_mastertableview
+GROUP BY market
+ORDER BY market;
+-- Duplicates: Austria (appeared in EU and EMEA), Mongolia  (appeared in EMEA and ASIA)
+
+-- Austria sales in corresponding markets
+SELECT
+   country,
+   market,
+   SUM(sales) AS total_sales
+FROM all_2509.team13_mastertableview
+WHERE country = 'Austria'
+GROUP BY country, market;
+
+-- Checking the profitability of the "Tables" sub-category
+SELECT SUM(profit)
+FROM all_2509.team13_mastertableview
+WHERE order_id IN (
+   SELECT DISTINCT order_id
+   FROM all_2509.team13_mastertableview
+   WHERE sub_category = 'Tables'
+)
+
+-- Mongolia sales in corresponding markets
+SELECT
+   country,
+   market,
+   SUM(sales) AS total_sales
+FROM all_2509.team13_mastertableview
+WHERE country = 'Mongolia'
+GROUP BY country, market;
+
+-- Check when Austria appeared in EU and EMEA
+SELECT
+   country,
+   market,
+   order_date
+FROM all_2509.team13_mastertableview
+WHERE country = 'Austria'
+ORDER BY order_date;
+
+-- Check when Mongolia appeared in EMEA and APAC
+SELECT
+   country,
+   market,
+   order_date
+FROM all_2509.team13_mastertableview
+WHERE country = 'Mongolia'
+ORDER BY order_date;
+
+-- Top 10 customers by sales
+SELECT
+	customer_name,
+	SUM(sales) AS sales
+FROM all_2509.team13_mastertableview
+GROUP BY customer_name
+ORDER BY sales desc
+LIMIT 10;
+
+-- List of addresses
+SELECT
+   customer_name,
+   SUM(sales) AS total_sales,
+   COUNT(DISTINCT address_id) AS unique_address_count,
+   STRING_AGG(DISTINCT address_id::text, ', ') AS address_ids
+FROM all_2509.team13_mastertableview
+GROUP BY customer_name
+ORDER BY total_sales DESC
+LIMIT 100;
+
+-- Sales by unique customer ID, some customer IDs represent the same customer. Hence results as expected.
+SELECT
+	customer_id,
+	SUM(sales) AS sales
+FROM all_2509.team13_mastertableview
+GROUP BY customer_id
+ORDER BY sales desc
+LIMIT 10;
+	
+-- List of unique customer ID by customer.
+SELECT
+   customer_name,
+   COUNT(DISTINCT customer_id) AS id_count
+FROM all_2509.team13_discounts
+GROUP BY customer_name
+HAVING COUNT(DISTINCT customer_id) > 0
+ORDER BY id_count ASC, customer_name;
+
+-- Unique customers
+SELECT count(DISTINCT(customer_name))
+FROM all_2509.team13_discounts;
+
+-- No. of unique sales
+SELECT count(1)
+FROM all_2509.team13_mastertableview;
+
+-- No. of unique orders
+SELECT count(1)
+FROM all_2509.team13_order_sorted;
+
+-- Check for sales by order
+SELECT
+   COALESCE(EXTRACT(YEAR FROM order_date)::TEXT, 'Total') AS order_year,
+   SUM(total_sales) AS total_sales,
+   SUM(total_profit) AS total_profit,
+   SUM(total_shipping_cost) AS total_shipping_cost,
+   COUNT(*) AS num_entries,
+   SUM(total_shipping_cost) / COUNT(*) AS avg_shipping_cost
+FROM all_2509.team13_order_sorted
+GROUP BY ROLLUP(EXTRACT(YEAR FROM order_date))
+ORDER BY
+   CASE WHEN EXTRACT(YEAR FROM order_date) IS NULL THEN 2 ELSE 1 END,
+   order_year;
+
+-- Check for sales by quarter
+SELECT
+   EXTRACT(YEAR FROM order_date) AS year,
+   EXTRACT(QUARTER FROM order_date) AS quarter,
+   SUM(total_sales) AS total_sales,
+   SUM(total_profit) AS total_profit
+FROM all_2509.team13_order_sorted
+GROUP BY EXTRACT(YEAR FROM order_date), EXTRACT(QUARTER FROM order_date)
+ORDER BY year, quarter;
+
+-- List of unique discounts used.
+SELECT
+   customer_name,
+   COUNT(DISTINCT discount) AS discount_count,
+   STRING_AGG(DISTINCT discount::text, ', ') AS discount_values,
+   SUM(sales) AS total_sales
+FROM all_2509.team13_discounts
+GROUP BY customer_name
+HAVING COUNT(DISTINCT discount) > 0
+ORDER BY discount_count ASC, customer_name;
+
+-- Market count by user
+SELECT
+   COUNT(DISTINCT market) AS market_count,
+   STRING_AGG(DISTINCT market::text, ', ') AS market_list,
+   SUM(sales) AS total_sales
+FROM all_2509.team13_mastertableview
+GROUP BY customer_name
+ORDER BY market_count ASC, customer_name;
+
+-- Avg sale by customer based on the number of markets the customer buys from.
+SELECT
+   market_count,
+   COUNT(*) AS num_customers,
+   SUM(total_sales) AS total_sales,
+   SUM(total_sales) * 1.0 / COUNT(*) AS avg_sales_per_customer
+FROM (
+   SELECT
+       customer_name,
+       COUNT(DISTINCT market) AS market_count,
+       SUM(sales) AS total_sales
+   FROM all_2509.team13_mastertableview
+   GROUP BY customer_name
+) sub
+WHERE market_count IN (5, 6, 7)
+GROUP BY market_count
+ORDER BY market_count;
+
+-- Checking one specific customer id, to verify discount table
+SELECT
+   customer_id,
+   discount
+FROM all_2509.team13_discounts
+WHERE customer_id = 'AB-15';
+
+-- Unique customers by year
+SELECT
+   EXTRACT(YEAR FROM order_date) AS order_year,
+   COUNT(DISTINCT customer_name) AS unique_customers
+FROM all_2509.team13_mastertableview
+GROUP BY order_year
+ORDER BY order_year;
+
+-- Unique address_line_1
+SELECT count(DISTINCT(address_line_1))
+FROM all_2509.team13_mastertableview;
+
+-- Unique address_line_2
+SELECT count(DISTINCT(address_line_2))
+FROM all_2509.team13_mastertableview;
+
+-- Unique customer check using original tables in offuture schema
+SELECT
+   EXTRACT(YEAR FROM o.order_date) AS order_year,
+   COUNT(DISTINCT c.customer_id_long) AS unique_customers
+FROM offuture.ORDER o
+JOIN offuture.customer c
+   ON o.customer_id = c.customer_id_long
+   OR o.customer_id = c.customer_id_short
+GROUP BY order_year
+ORDER BY order_year;
+
+-- Verifying the distinct customer ids that ordered in 2011
+SELECT DISTINCT
+   EXTRACT(YEAR FROM o.order_date) AS order_year,
+   o.customer_id
+FROM offuture.ORDER o
+WHERE EXTRACT(YEAR FROM o.order_date) = 2011
+ORDER BY order_year, o.customer_id;
+
+-- Validating the total distinct product ids
+SELECT count(DISTINCT(product_id))
+FROM all_2509.team13_mastertableview;
+
+-- Validating the total distinct product names
+SELECT count(DISTINCT(product_name))
+FROM all_2509.team13_mastertableview;
+
+-- Calculating the distinct product names in every market
+SELECT market,
+	COUNT(DISTINCT product_id) AS product_id_count
+FROM all_2509.team13_mastertableview
+GROUP BY market;
+
+-- Looking at how many product_ids, and which specific product ids were used for each product_name
+SELECT product_name,
+   STRING_AGG(DISTINCT product_id::text, ', ') AS product_ids,
+   COUNT(DISTINCT product_id) AS product_id_count,
+   COUNT(DISTINCT market) AS market_count,
+   STRING_AGG(DISTINCT market::text, ', ') AS market_list
+FROM all_2509.team13_mastertableview
+GROUP BY product_name
+ORDER BY product_id_count desc;
+
+-- Checking the top 10 most profitable products
+SELECT
+   product_name,
+   category,
+   sub_category,
+   SUM(profit) as total_profit,
+   SUM(sales) as total_sales,
+   SUM(quantity) as total_quantity
+FROM all_2509.team13_mastertableview
+GROUP BY product_name, category, sub_category
+ORDER BY total_profit DESC
+LIMIT 10;
+
+-- Checking the worst 10 performing products
+SELECT
+   product_name,
+   category,
+   sub_category,
+   SUM(profit) as total_profit,
+   SUM(sales) as total_sales,
+   SUM(quantity) as total_quantity
+FROM all_2509.team13_mastertableview
+GROUP BY product_name, category, sub_category
+ORDER BY total_profit
+LIMIT 10;
+
+-- Looking at year on year growth, measured by sales
+SELECT
+	EXTRACT (YEAR FROM order_date) AS order_year,
+	sum(sales) AS total_sales_per_year
+FROM all_2509.team13_mastertableview
+GROUP BY
+	EXTRACT (YEAR FROM order_date)
+ORDER BY  order_year;
+
+-- SQL query for total sales per month
+SELECT
+	EXTRACT (YEAR FROM order_date) AS order_year,
+	EXTRACT (MONTH FROM order_date) AS order_month,
+	sum(sales) AS total_sales_per_month
+FROM all_2509.team13_mastertableview
+GROUP BY
+	order_year, order_month
+ORDER BY order_year, order_month;
+
+-- Allocating different discounts (total discount of overall orders NOT of individual items)
+SELECT
+ CASE
+   WHEN discount_percentage = 0 THEN 'No Discount'
+   WHEN discount_percentage <= 10 THEN '0-10%'
+   WHEN discount_percentage <= 20 THEN '11-20%'
+   WHEN discount_percentage <= 30 THEN '21-30%'
+   WHEN discount_percentage <= 40 THEN '31-40%'
+   WHEN discount_percentage <= 50 THEN '41-50%'
+   ELSE '>50%'
+ END AS discount_bucket,
+ COUNT(*) AS order_count,
+ ROUND(AVG(total_quantity), 2) AS avg_quantity_per_order,
+ ROUND(SUM(total_sales), 2) AS total_sales,
+ ROUND(SUM(total_profit), 2) AS total_profit,
+ ROUND(AVG(total_profit), 2) AS average_profit
+FROM all_2509.team13_order_sorted
+GROUP BY discount_bucket
+ORDER BY MIN(discount_percentage);
+
